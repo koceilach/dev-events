@@ -70,8 +70,7 @@ const EventSchema = new Schema<IEvent>(
     mode: {
       type: String,
       required: [true, 'Mode is required'],
-      enum: ['online', 'offline', 'hybrid'],
-      lowercase: true,
+      trim: true,
     },
     audience: {
       type: String,
@@ -81,10 +80,6 @@ const EventSchema = new Schema<IEvent>(
     agenda: {
       type: [String],
       required: [true, 'Agenda is required'],
-      validate: {
-        validator: (arr: string[]) => arr.length > 0,
-        message: 'Agenda must contain at least one item',
-      },
     },
     organizer: {
       type: String,
@@ -94,58 +89,50 @@ const EventSchema = new Schema<IEvent>(
     tags: {
       type: [String],
       required: [true, 'Tags are required'],
-      validate: {
-        validator: (arr: string[]) => arr.length > 0,
-        message: 'Tags must contain at least one item',
-      },
     },
   },
-  {
-    timestamps: true, // Automatically manage createdAt and updatedAt
-  }
+  { timestamps: true } // Enable automatic timestamps
 );
 
-// Create unique index on slug for faster lookups
-EventSchema.index({ slug: 1 });
-
-// Pre-save hook for slug generation and date/time normalization
-EventSchema.pre('save', function (next) {
-  // Only regenerate slug if title has been modified
+/**
+ * Pre-save hook to handle slug generation, date validation, and time formatting.
+ * - Generates a URL-friendly slug from the title if the title is modified.
+ * - Validates that the date is a valid ISO-formatted date string.
+ * - Ensures that the time follows a HH:MM format.
+ */
+EventSchema.pre<IEvent>('save', function (next) {
+  // Generate slug only if the title has changed
   if (this.isModified('title')) {
     this.slug = this.title
       .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '') // Remove special characters
+      .replace(/[^a-z0-9 -]/g, '') // Remove invalid characters
       .replace(/\s+/g, '-') // Replace spaces with hyphens
-      .replace(/-+/g, '-') // Replace multiple hyphens with single hyphen
-      .replace(/^-+|-+$/g, ''); // Remove leading/trailing hyphens
+      .replace(/-+/g, '-'); // Remove consecutive hyphens
   }
 
-  // Normalize date to ISO format if modified
+  // Validate and normalize date to ISO format
   if (this.isModified('date')) {
-    try {
-      const parsedDate = new Date(this.date);
-      if (isNaN(parsedDate.getTime())) {
-        return next(new Error('Invalid date format'));
-      }
-      this.date = parsedDate.toISOString().split('T')[0]; // Store as YYYY-MM-DD
-    } catch (error) {
-      return next(new Error('Date normalization failed'));
+    const d = new Date(this.date);
+    if (isNaN(d.getTime())) {
+      return next(new Error('Invalid date format.'));
     }
+    this.date = d.toISOString();
   }
 
-  // Normalize time to HH:MM format if modified
+  // Validate time format (HH:MM)
   if (this.isModified('time')) {
-    const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
-    if (!timeRegex.test(this.time)) {
-      return next(new Error('Time must be in HH:MM format (24-hour)'));
+    if (!/^\d{2}:\d{2}$/.test(this.time)) {
+      return next(new Error('Invalid time format. Use HH:MM.'));
     }
   }
 
   next();
 });
 
-// Export the model, reusing existing model in development to prevent OverwriteModelError
+// Add a unique index to the slug field for efficient lookups.
+EventSchema.index({ slug: 1 }, { unique: true });
+
+// Create and export the Event model, reusing the existing model if it exists.
 const Event: Model<IEvent> =
   mongoose.models.Event || mongoose.model<IEvent>('Event', EventSchema);
 

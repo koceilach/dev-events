@@ -1,9 +1,9 @@
-import mongoose, { Schema, Document, Model, Types } from 'mongoose';
-import Event from './event.model';
+import mongoose, { Schema, Document, Model } from 'mongoose';
+import { IEvent } from './event.model'; // Import the Event interface for type safety
 
 // TypeScript interface for Booking document
 export interface IBooking extends Document {
-  eventId: Types.ObjectId;
+  eventId: IEvent['_id']; // Reference to the Event document
   email: string;
   createdAt: Date;
   updatedAt: Date;
@@ -14,62 +14,42 @@ const BookingSchema = new Schema<IBooking>(
   {
     eventId: {
       type: Schema.Types.ObjectId,
-      ref: 'Event',
+      ref: 'Event', // Establishes a reference to the 'Event' model
       required: [true, 'Event ID is required'],
     },
     email: {
       type: String,
       required: [true, 'Email is required'],
-      lowercase: true,
       trim: true,
-      validate: {
-        validator: function (email: string) {
-          // Email validation regex
-          const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-          return emailRegex.test(email);
-        },
-        message: 'Please provide a valid email address',
-      },
+      lowercase: true,
+      // Simple regex for email validation
+      match: [/.+@.+\..+/, 'Please enter a valid email address'],
     },
   },
-  {
-    timestamps: true, // Automatically manage createdAt and updatedAt
-  }
+  { timestamps: true } // Enable automatic timestamps
 );
 
-// Create index on eventId for faster queries
-BookingSchema.index({ eventId: 1 });
+/**
+ * Pre-save hook to verify that the referenced `eventId` exists.
+ * - Throws an error if the `eventId` does not correspond to a valid Event.
+ * - This ensures data integrity by preventing orphaned bookings.
+ */
+BookingSchema.pre<IBooking>('save', async function (next) {
+  if (this.isModified('eventId')) {
+    const Event = mongoose.model<IEvent>('Event');
+    const eventExists = await Event.findById(this.eventId);
 
-// Create compound index for preventing duplicate bookings (optional but recommended)
-BookingSchema.index({ eventId: 1, email: 1 });
-
-// Pre-save hook to validate that the referenced event exists
-BookingSchema.pre('save', async function (next) {
-  // Only validate eventId if it's new or has been modified
-  if (this.isNew || this.isModified('eventId')) {
-    try {
-      const eventExists = await Event.findById(this.eventId);
-      
-      if (!eventExists) {
-        return next(new Error('Referenced event does not exist'));
-      }
-    } catch (error) {
-      return next(new Error('Failed to validate event reference'));
+    if (!eventExists) {
+      return next(new Error('The specified event does not exist.'));
     }
   }
-  
   next();
 });
-//create index on eventId for faster queries
-BookingSchema.index({eventID: 1});
 
-//Create compound index for common queries (event bookings by date)
-BookingSchema.index({ eventId:1, createdAt: -1});
+// Add an index on eventId to speed up queries for bookings by event.
+BookingSchema.index({ eventId: 1 });
 
-//create index on email for user booking lookups
-BookingSchema.index({ email: 1});
-
-// Export the model, reusing existing model in development to prevent OverwriteModelError
+// Create and export the Booking model, reusing the existing model if it exists.
 const Booking: Model<IBooking> =
   mongoose.models.Booking || mongoose.model<IBooking>('Booking', BookingSchema);
 
